@@ -10,8 +10,10 @@ Companion to [jnslmk/kleinanzeigen-mcp](https://github.com/jnslmk/kleinanzeigen-
 
 > Geizhals search pages sit behind a Cloudflare JS challenge, so
 > `search_products` and `search_by_url` drive a real (patched, headed) browser.
-> Product detail and price-history calls use direct HTTP; product detail parses
-> the server-rendered offer table while price history preserves the endpoint data.
+> Product detail and price-history calls use direct HTTP with a Chrome TLS
+> fingerprint ([wreq](https://pypi.org/project/wreq/)); product detail parses
+> the server-rendered `div.offer` rows while price history preserves the
+> endpoint data.
 > Search parsing is anchored on the live `galleryview__*` markup. These paths
 > were verified end-to-end against live pages (July 2026).
 >
@@ -43,9 +45,11 @@ Geizhals search pages are fronted by Cloudflare's "Sichere Verbindung wird
   (a patched, undetected Playwright fork) drives Chromium **headed under Xvfb**
   for `search_products` and `search_by_url` — a headed browser behind a virtual
   display clears Cloudflare far more reliably than headless from a datacenter IP.
-- **Direct HTTP:** `get_product` and `get_products_batch` parse server-rendered
-  offer tables, while `get_price_history` POSTs directly to the cookieless
-  price-history endpoint.
+- **Direct HTTP:** `get_product` and `get_products_batch` parse the
+  server-rendered `#offerlist div.offer` rows, while `get_price_history` POSTs
+  directly to the cookieless price-history endpoint. Both go through wreq's
+  Chrome emulation: Cloudflare answers Python's own TLS fingerprint (httpx) with
+  a 403 challenge even from a residential IP, while a Chrome fingerprint passes.
 - **Parsing:** `scraper.py` reads `galleryview__*` search tiles and the stable
   `aNNNNNNN.html` product hrefs.
 
@@ -136,7 +140,9 @@ To verify a release:
    (`page.content()`), inspect it, and correct `_SEL["row"]`, `_SEL["row_price"]`
    and `_SEL["row_offercount"]`.
 3. If `get_product` fails, inspect its direct HTTP response and the
-   server-rendered offer table parser.
+   `div.offer` row parser (`_div_offer` in `scraper.py`). A 403 naming a
+   Cloudflare challenge means the Chrome emulation profile has aged out — bump
+   `wreq` and its `Emulation` member.
 4. If a search call reports a Cloudflare cooldown or challenge failure, wait for
    the stated delay before trying again. Repeated calls during that window are
    rejected locally and do not send more browser requests.

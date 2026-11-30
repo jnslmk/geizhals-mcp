@@ -14,18 +14,21 @@ lifecycle and tool surface only.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from typing import Annotated, Any
 from urllib.parse import urlparse
 
-import httpx
 from fastmcp import FastMCP
 from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+from wreq import Client, Emulation
+from wreq.redirect import Policy
 
 from geizhals_mcp import scraper
 from geizhals_mcp.browser import BrowserManager, CloudflareBlocked
@@ -354,26 +357,62 @@ async def _fetch_search(url: str) -> str:
         raise RuntimeError(str(exc)) from exc
 
 
+# Direct (browserless) requests for product pages and price history. Cloudflare
+# answers Python's own TLS fingerprint (httpx/ssl) with a 403 challenge even from
+# the residential NAS IP, while a Chrome TLS/HTTP2 fingerprint passes — the same
+# fix amazon-mcp 0.2.1 needed. wreq supplies that fingerprint without a browser.
+_HTTP_HEADERS = {"Accept-Language": "de-DE,de;q=0.9,en;q=0.6"}
+_HTTP_TIMEOUT = timedelta(seconds=float(os.getenv("GH_HTTP_TIMEOUT_SECONDS", "30")))
+_http: Client | None = None
+
+
+def _http_client() -> Client:
+    """Return the shared Chrome-emulating client, creating it on first use."""
+    global _http
+    if _http is None:
+        _http = Client(
+            emulation=Emulation.Chrome154,
+            headers=_HTTP_HEADERS,
+            cookie_store=True,
+            redirect=Policy.limited(10),
+            timeout=_HTTP_TIMEOUT,
+        )
+    return _http
+
+
+async def _request(method: str, url: str, **kwargs: Any) -> str:
+    """Send one direct request and return its body, failing loudly on errors."""
+    client = _http_client()
+    send = client.post if method == "POST" else client.get
+    async with send(url, **kwargs) as response:
+        status = response.status.as_int()
+        body = await response.text()
+        challenged = response.headers.get("cf-mitigated") is not None
+    if status == 403 and challenged:
+        raise RuntimeError(
+            f"Geizhals' Cloudflare challenged the direct request for {url} (HTTP 403)"
+        )
+    if status >= 400:
+        raise RuntimeError(f"Geizhals returned HTTP {status} for {url}")
+    return body
+
+
 async def _fetch_product(url: str) -> str:
     """Fetch one product page without browser state or challenge handling."""
-    async with httpx.AsyncClient(follow_redirects=True) as client:
-        response = await client.get(url)
-        response.raise_for_status()
-        return response.text
+    return await _request("GET", url)
 
 
 async def _fetch_price_history(product_id: int, days: int, loc: str) -> tuple[Any, Any]:
     """Fetch one upstream price-history response using direct HTTP only."""
-    async with httpx.AsyncClient(follow_redirects=True) as client:
-        response = await client.post(
-            "https://geizhals.de/api/gh0/price_history",
-            json={"id": [product_id], "params": {"days": days, "loc": loc}},
-        )
-        response.raise_for_status()
-        try:
-            body = response.json()
-        except ValueError as exc:
-            raise RuntimeError("price history response was not valid JSON") from exc
+    text = await _request(
+        "POST",
+        "https://geizhals.de/api/gh0/price_history",
+        json={"id": [product_id], "params": {"days": days, "loc": loc}},
+    )
+    try:
+        body = json.loads(text)
+    except ValueError as exc:
+        raise RuntimeError("price history response was not valid JSON") from exc
     if not isinstance(body, dict) or "response" not in body or "meta" not in body:
         raise RuntimeError("price history response must contain response and meta")
     return body["response"], body["meta"]

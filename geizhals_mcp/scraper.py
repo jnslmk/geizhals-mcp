@@ -7,8 +7,10 @@ fetched product-page HTML:
   the SERP — so each product is assembled from the three per-tile anchors
   (``name-link`` / ``price-link`` / ``offercount-link``) that all share the same
   ``…-a<id>.html`` href.
-* **Product** pages have a server-rendered offer table. Its rows contain the
-  merchant, price, click-out URL and (where shown) availability.
+* **Product** pages server-render their offers as ``div.offer`` rows inside
+  ``#offerlist`` (``offer__merchant`` / ``offer__price`` / ``offer__delivery-time``
+  cells and an ``offer_bt`` click-out link). An older ``<table>`` offer list is
+  still accepted as a fallback.
 
 Product URLs are ``<slug>-a<id>.html``; the bare ``a<id>.html`` form redirects
 to the canonical slug, which is what `get_product` relies on.
@@ -18,7 +20,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urljoin
 
 BASE_URL = "https://geizhals.de/"
 
@@ -134,7 +136,8 @@ def parse_search(html: str, *, max_results: int) -> list[dict[str, Any]]:
         text = a.get_text(" ", strip=True)
         if "galleryview__name-link" in classes:
             rec["name"] = text or rec["name"]
-            rec["url"] = (a.get("href") or rec["url"]).split("#")[0]
+            # Category pages (search_by_url) link tiles relatively.
+            rec["url"] = urljoin(BASE_URL, (a.get("href") or rec["url"]).split("#")[0])
         elif "galleryview__price-link" in classes:
             rec["price"] = _to_eur(text)
         elif "galleryview__offercount-link" in classes:
@@ -169,35 +172,18 @@ def parse_search(html: str, *, max_results: int) -> list[dict[str, Any]]:
 
 
 def parse_product(html: str, product_id: str) -> dict[str, Any]:
-    """Extract a product's name, price range and per-merchant offer table."""
+    """Extract a product's name, price range and per-merchant offer list."""
     soup = BeautifulSoup(html, "lxml")
     name = _text(soup.select_one("h1"))
-    try:
-        table = _offer_table(soup)
-    except ParseError as exc:
-        raise ParseError(f"product page for {product_id} {exc}") from exc
-    offers: list[dict[str, Any]] = []
-
-    for row in table.find_all("tr"):
-        merchant = _field(row, "merchant", "shop", "seller", "dealer")
-        price_field = _field(row, "price", "preis")
-        price = _to_eur(_text(price_field))
-        if not merchant or price is None:
-            continue
-        link = (price_field and price_field.find("a", href=True)) or merchant.find(
-            "a", href=True
-        )
-        offers.append(
-            {
-                "merchant": _text(merchant),
-                "price": price,
-                "currency": "EUR",
-                "url": link.get("href") if link else None,
-                "availability": _text(
-                    _field(row, "availability", "delivery", "stock", "liefer")
-                ),
-            }
-        )
+    rows = _offer_div_rows(soup)
+    if rows:
+        offers = [o for o in (_div_offer(row) for row in rows) if o is not None]
+    else:
+        try:
+            table = _offer_table(soup)
+        except ParseError as exc:
+            raise ParseError(f"product page for {product_id} {exc}") from exc
+        offers = _table_offers(table)
 
     if not name or not offers:
         raise ParseError(
@@ -223,6 +209,59 @@ def parse_product(html: str, product_id: str) -> dict[str, Any]:
         "offer_count": len(offers),
         "offers": offers,
     }
+
+
+def _offer_div_rows(soup: "BeautifulSoup") -> list[Any]:
+    """The ``div.offer`` rows of the current product-page offer list."""
+    scope = soup.select_one("#offerlist") or soup
+    return [
+        row for row in scope.find_all("div") if "offer" in (row.get("class") or ())
+    ]
+
+
+def _div_offer(row: Any) -> dict[str, Any] | None:
+    merchant_link = row.select_one("a.merchant[data-merchant-name]")
+    merchant = (
+        merchant_link.get("data-merchant-name")
+        if merchant_link
+        else _text(row.select_one(".offer__merchant .merchant__logo-caption"))
+    )
+    price = _to_eur(_text(row.select_one(".offer__price")))
+    if not merchant or price is None:
+        return None
+    link = row.select_one("a.offer_bt[href]") or merchant_link
+    return {
+        "merchant": merchant.strip(),
+        "price": price,
+        "currency": "EUR",
+        "url": link.get("href") if link else None,
+        "availability": _text(row.select_one(".offer__delivery-time")),
+    }
+
+
+def _table_offers(table: Any) -> list[dict[str, Any]]:
+    offers: list[dict[str, Any]] = []
+    for row in table.find_all("tr"):
+        merchant = _field(row, "merchant", "shop", "seller", "dealer")
+        price_field = _field(row, "price", "preis")
+        price = _to_eur(_text(price_field))
+        if not merchant or price is None:
+            continue
+        link = (price_field and price_field.find("a", href=True)) or merchant.find(
+            "a", href=True
+        )
+        offers.append(
+            {
+                "merchant": _text(merchant),
+                "price": price,
+                "currency": "EUR",
+                "url": link.get("href") if link else None,
+                "availability": _text(
+                    _field(row, "availability", "delivery", "stock", "liefer")
+                ),
+            }
+        )
+    return offers
 
 
 def _offer_table(soup: "BeautifulSoup") -> Any:

@@ -149,52 +149,87 @@ class GetPriceHistoryTests(unittest.IsolatedAsyncioTestCase):
         fetch.assert_not_awaited()
 
 
+class _FakeResponse:
+    def __init__(self, status: int, body: str, headers: dict | None = None) -> None:
+        self.status = Mock(as_int=Mock(return_value=status))
+        self.headers = headers or {}
+        self._body = body
+
+    async def text(self) -> str:
+        return self._body
+
+    async def __aenter__(self) -> "_FakeResponse":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+
 class FetchPriceHistoryTests(unittest.IsolatedAsyncioTestCase):
     async def test_posts_exact_single_id_payload(self) -> None:
-        response = Mock()
-        response.json.return_value = {"response": [[1720000000, 99.95]], "meta": {"foo": "bar"}}
-        client = AsyncMock()
-        client.post.return_value = response
-        client.__aenter__.return_value = client
+        client = Mock()
+        client.post.return_value = _FakeResponse(
+            200, '{"response": [[1720000000, 99.95]], "meta": {"foo": "bar"}}'
+        )
 
-        with patch.object(server.httpx, "AsyncClient", return_value=client) as factory:
+        with patch.object(server, "_http_client", return_value=client):
             result = await server._fetch_price_history(42, 31, "de")
 
         self.assertEqual(result, ([[1720000000, 99.95]], {"foo": "bar"}))
-        factory.assert_called_once_with(follow_redirects=True)
-        client.post.assert_awaited_once_with(
+        client.post.assert_called_once_with(
             "https://geizhals.de/api/gh0/price_history",
             json={"id": [42], "params": {"days": 31, "loc": "de"}},
         )
-        response.raise_for_status.assert_called_once_with()
 
     async def test_rejects_malformed_upstream_body(self) -> None:
-        response = Mock()
-        response.json.return_value = {"response": []}
-        client = AsyncMock()
-        client.post.return_value = response
-        client.__aenter__.return_value = client
+        client = Mock()
+        client.post.return_value = _FakeResponse(200, '{"response": []}')
 
         with (
-            patch.object(server.httpx, "AsyncClient", return_value=client),
+            patch.object(server, "_http_client", return_value=client),
             self.assertRaisesRegex(RuntimeError, "must contain response and meta"),
         ):
             await server._fetch_price_history(42, 31, "de")
 
-class FetchProductTests(unittest.IsolatedAsyncioTestCase):
-    async def test_follows_redirects_with_plain_httpx(self) -> None:
-        response = Mock(text="<html>product</html>")
-        client = AsyncMock()
-        client.get.return_value = response
-        client.__aenter__.return_value = client
 
-        with patch.object(server.httpx, "AsyncClient", return_value=client) as factory:
+class FetchProductTests(unittest.IsolatedAsyncioTestCase):
+    async def test_returns_body_from_chrome_client(self) -> None:
+        client = Mock()
+        client.get.return_value = _FakeResponse(200, "<html>product</html>")
+
+        with patch.object(server, "_http_client", return_value=client):
             html = await server._fetch_product("https://geizhals.de/a42.html")
 
         self.assertEqual(html, "<html>product</html>")
-        factory.assert_called_once_with(follow_redirects=True)
-        client.get.assert_awaited_once_with("https://geizhals.de/a42.html")
-        response.raise_for_status.assert_called_once_with()
+        client.get.assert_called_once_with("https://geizhals.de/a42.html")
+
+    async def test_names_a_cloudflare_challenge(self) -> None:
+        client = Mock()
+        client.get.return_value = _FakeResponse(
+            403, "<html>challenge</html>", {"cf-mitigated": b"challenge"}
+        )
+
+        with (
+            patch.object(server, "_http_client", return_value=client),
+            self.assertRaisesRegex(RuntimeError, "Cloudflare challenged"),
+        ):
+            await server._fetch_product("https://geizhals.de/a42.html")
+
+    async def test_fails_on_http_error(self) -> None:
+        client = Mock()
+        client.get.return_value = _FakeResponse(404, "missing")
+
+        with (
+            patch.object(server, "_http_client", return_value=client),
+            self.assertRaisesRegex(RuntimeError, "HTTP 404"),
+        ):
+            await server._fetch_product("https://geizhals.de/a42.html")
+
+    def test_client_emulates_chrome(self) -> None:
+        with patch.object(server, "Client") as factory, patch.object(server, "_http", None):
+            server._http_client()
+        self.assertIs(factory.call_args.kwargs["emulation"], server.Emulation.Chrome154)
+
 
 if __name__ == "__main__":
     unittest.main()
