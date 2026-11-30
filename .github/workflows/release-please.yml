@@ -24,10 +24,20 @@ jobs:
   release-please:
     runs-on: ubuntu-24.04
     steps:
+      # Tags pushed with GITHUB_TOKEN deliberately fire no workflow events, so
+      # build.yml would never see the release tag; a GitHub App token's push
+      # does. The jnslmk-release-please app is installed on the six *-mcp repos
+      # (contents/issues/pull-requests: write). Each run mints a fresh one-hour
+      # installation token from the app's non-expiring key, so there is no
+      # long-lived credential to expire — the RELEASE_PAT that did so on
+      # 2026-11 is gone.
+      - uses: actions/create-github-app-token@v2
+        id: app-token
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
       - uses: googleapis/release-please-action@v4
         with:
-          # Tags pushed with GITHUB_TOKEN deliberately fire no workflow events,
-          # so build.yml would never see the release tag; a PAT push does.
-          token: ${{ secrets.RELEASE_PAT || github.token }}
+          token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
