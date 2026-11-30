@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/jnslmk/geizhals-mcp/compare/v0.2.0...v0.2.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **products:** fetch details with a chrome tls fingerprint and parse div offer rows ([2569c17](https://github.com/jnslmk/geizhals-mcp/commit/2569c17a77a9ab1933fce85a92e5cc0565575b2a))
+
 ## [0.2.0](https://github.com/jnslmk/geizhals-mcp/compare/v0.1.5...v0.2.0) (2026-09-20)
 
 
