@@ -74,6 +74,7 @@ container healthchecks. Give the container at least 1.5 GB of memory and
 | `GH_MAX_CONCURRENT` | `1` | Concurrent browser search navigations (hard-capped at 2) |
 | `GH_MAX_RESULTS` | `40` | Hard cap on products returned by a search |
 | `GH_MAX_BATCH_SIZE` | `10` | Cap on ids per `get_products_batch` call |
+| `GH_HTTP_TIMEOUT_SECONDS` | `30` | Timeout for the direct (wreq) product-page and price-history requests |
 | `GH_CHALLENGE_TIMEOUT_MS` | `25000` | How long to wait for a search-page Cloudflare challenge to clear |
 | `GH_MAX_ATTEMPTS` | `2` | Browser search attempts after a challenge or 429 rate limit (hard-capped at 3) |
 | `GH_MIN_REQUEST_INTERVAL_SECONDS` | `2` | Minimum delay between browser search navigations |
