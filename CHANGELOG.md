@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/jnslmk/geizhals-mcp/compare/v0.2.1...v0.2.2) (2026-11-30)
+
+
+### Documentation
+
+* **readme:** document GH_HTTP_TIMEOUT_SECONDS ([08d71b3](https://github.com/jnslmk/geizhals-mcp/commit/08d71b3b08f3eeb5d4831407716315742e678f04))
+
 ## [0.2.1](https://github.com/jnslmk/geizhals-mcp/compare/v0.2.0...v0.2.1) (2026-11-30)
 
 
